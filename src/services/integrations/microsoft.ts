@@ -3,6 +3,7 @@ import { destinatairesReponse, ErreurSaisie, lendemain as lendemainMS, texteEnHt
 import { bearer, ErreurExterne, form, jour, json, local, passe, urlRetour } from './http.js';
 import { cidsDe, enMailRiche, htmlEnBlocs, MAX_IMAGES, MAX_IMAGE_OCTETS, messageDuFil, normaliserCid, remplirImages, texteComplet, texteDeBlocs } from './html-mail.js';
 import { decouperSignature } from '../../commun/signature.js';
+import { DUREE_ABONNEMENT_MS } from '../PushFournisseurs.js';
 import { htmlEnTexte, nettoyerTexte } from './lecture.js';
 import { requetePersonneOutlook } from './personnes.js';
 import { selonExpediteur } from './mail-teams.js';
@@ -11,6 +12,7 @@ import { rangerDossiers } from './choix.js';
 import { FIL_MAX, vide, type ChargementMails, type Connecteur, type DossierMail, type Elements, type GenreDossier, type LibelleDispo, type MailATrier } from './types.js';
 
 const GRAPH = 'https://graph.microsoft.com/v1.0/me';
+const GRAPH_RACINE = 'https://graph.microsoft.com/v1.0';
 /** La racine des appels pour une boîte : la sienne (`/me`), ou une boîte partagée (`/users/{adresse}`). */
 const racine = (boite?: string) => (boite ? `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(boite)}` : GRAPH);
 // Lecture ET écriture : lire et écrire des mails, tenir l'agenda et les tâches To Do depuis Me.
@@ -350,6 +352,18 @@ export const microsoft: Connecteur = {
     // Une boîte partagée refusée ne doit pas empêcher de voir les autres.
     const autres = await Promise.all(boitesPartagees.map((b) => dossier('inbox', b).catch(() => null)));
     return [...moi, ...autres].map((d) => (d ? `${d.totalItemCount ?? 0}/${d.unreadItemCount ?? 0}` : '-')).join(',');
+  },
+
+  // Graph frappe `url` à chaque mail créé ou modifié dans la réception. À la création, Graph vérifie que l'adresse répond (jeton de validation).
+  async abonnerPush({ accessToken }, { url, secret, abonnement }) {
+    const fin = Date.now() + DUREE_ABONNEMENT_MS;
+    const terme = { expirationDateTime: new Date(fin).toISOString() };
+    if (abonnement?.id) {
+      const ok = await json('Outlook', `${GRAPH_RACINE}/subscriptions/${encodeURIComponent(abonnement.id)}`, corpsJson(accessToken, 'PATCH', terme)).then(() => true, () => false);
+      if (ok) return { id: abonnement.id, expireLe: fin };
+    }
+    const r = await json<{ id: string; expirationDateTime?: string }>('Outlook', `${GRAPH_RACINE}/subscriptions`, corpsJson(accessToken, 'POST', { changeType: 'created,updated', notificationUrl: url, resource: "me/mailFolders('inbox')/messages", clientState: secret, ...terme }));
+    return { id: r.id, expireLe: Date.parse(r.expirationDateTime ?? '') || fin };
   },
 
   // Graph ne donne pas la signature d'Outlook : on la retrouve à la fin des derniers mails envoyés.

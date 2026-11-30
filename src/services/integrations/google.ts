@@ -277,6 +277,12 @@ export const google: Connecteur = {
     return String(p.historyId ?? '');
   },
 
+  // Gmail prévient le sujet Pub/Sub à chaque changement de la réception ; l'abonnement dure 7 jours, on le renouvelle bien avant.
+  async abonnerPush({ accessToken }, { topic }) {
+    const r = await json<{ expiration?: string }>('Gmail', `${GMAIL}/watch`, corpsJson(accessToken, 'POST', { topicName: topic, labelIds: ['INBOX'], labelFilterBehavior: 'INCLUDE' }));
+    return { id: 'watch', expireLe: Number(r.expiration) || Date.now() + 6 * 24 * 3600_000 };
+  },
+
   async signature({ accessToken }) {
     const { sendAs = [] } = await json<{ sendAs?: { isDefault?: boolean; isPrimary?: boolean; signature?: string }[] }>('Gmail', `${GMAIL}/settings/sendAs`, bearer(accessToken));
     const adresse = sendAs.find((x) => x.isDefault && x.signature) ?? sendAs.find((x) => x.isPrimary && x.signature) ?? sendAs.find((x) => x.signature);
