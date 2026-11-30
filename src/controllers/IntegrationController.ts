@@ -1,6 +1,7 @@
 import { randomBytes } from 'crypto';
 import type { Request, Response } from 'express';
 
+import { TempsReel } from '../services/TempsReel.js';
 import { IntegrationService, lireState } from '../services/IntegrationService.js';
 import { enTetesPiece, MAX_PIECES_OCTETS } from '../services/integrations/ecriture.js';
 import { expliquerRefus } from '../services/integrations/erreurs.js';
@@ -193,6 +194,19 @@ fetch('jeton', { method: 'POST', headers: { 'Content-Type': 'application/json' }
 
   elements: async (req: Request, res: Response) => {
     res.json(await IntegrationService.elements(req.user!.id));
+  },
+
+  /**
+   * Le canal temps réel : reste ouvert jusqu'à du neuf (mail, espace modifié ailleurs, notification) ou ~25 s, puis dit quoi relire.
+   * `boot` et `n` : le repère reçu à la réponse précédente (sans repère : renvoie le repère courant tout de suite).
+   */
+  flux: async (req: Request, res: Response) => {
+    const stop = new AbortController();
+    res.on('close', () => stop.abort());
+    const n = req.query.n === undefined ? undefined : Number(req.query.n);
+    const boot = typeof req.query.boot === 'string' ? req.query.boot.slice(0, 64) : undefined;
+    const r = await TempsReel.attendre(req.user!.id, boot, n, stop.signal);
+    if (!res.writableEnded && !stop.signal.aborted) res.set('Cache-Control', 'no-store').json(r);
   },
 
   nouveautes: async (req: Request, res: Response) => {

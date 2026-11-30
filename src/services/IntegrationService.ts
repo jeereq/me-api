@@ -8,6 +8,7 @@ import { jsonPropre } from '../utils/json.js';
 import { prisma } from '../utils/prisma.js';
 import { boitesValides, chargementValide, choixValides, mailGarde, mailsAAnnoncer, mailsApresTri, prefsDeSource, type MailImporte } from './integrations/choix.js';
 import { NotificationService } from './NotificationService.js';
+import { TempsReel } from './TempsReel.js';
 import { personnesTrouvees } from './integrations/personnes.js';
 import { adresses, avecSignature, ErreurSaisie, signatureChoisie, signaturesValides, type PieceAJoindre, type SignatureMail } from './integrations/ecriture.js';
 import { google } from './integrations/google.js';
@@ -47,6 +48,8 @@ export const connecteur = (nom: string) => {
 
 /** Une vérification par compte, au plus, sur cet intervalle : plusieurs appareils ouverts ne multiplient pas les appels au service. */
 const INTERVALLE_VERIFICATION = 25_000;
+/** Pour un compte dont l'app est ouverte (canal temps réel) : on regarde la boîte presque en continu. */
+const INTERVALLE_RAPIDE = 8_000;
 /** Un mail arrivé juste avant la dernière relecture a pu lui échapper. */
 const MARGE_ANNONCE = 10 * 60 * 1000;
 const verifications = new Map<string, number>();
@@ -239,6 +242,8 @@ export const IntegrationService = {
       const vus = donneesDe(i).vus;
       const repere = o.empreinte ?? donneesDe(i).empreinte;
       await prisma.integration.update({ where: { id }, data: { donnees: protege({ ...donnees, ...(vus?.length ? { vus } : {}), ...(repere ? { empreinte: repere } : {}) }), derniereSync: new Date(), erreur: null } });
+      // Les appareils ouverts relisent tout de suite : le mail s'affiche sans attendre leur prochaine question.
+      TempsReel.publier(i.user.id, 'mails');
       // Un compte qui vient d'être connecté n'a rien de nouveau : tout y serait annoncé. Une panne de notification ne casse pas la relecture.
       if (o.annoncer && i.derniereSync) {
         const d = local(new Date(i.derniereSync.getTime() - MARGE_ANNONCE), i.user.fuseau);
@@ -257,11 +262,11 @@ export const IntegrationService = {
   },
 
   /** Relit le compte si sa boîte a changé. Une panne ne remonte pas : la synchro planifiée dira l'erreur s'il y en a une. */
-  async _verifierUne(i: Integration, annoncer = false) {
+  async _verifierUne(i: Integration, annoncer = false, intervalle = INTERVALLE_VERIFICATION) {
     const c = parFournisseur(i.fournisseur);
     if (!c.empreinte) return;
     const depuis = verifications.get(i.id) ?? 0;
-    if (Date.now() - depuis < INTERVALLE_VERIFICATION) return;
+    if (Date.now() - depuis < intervalle) return;
     verifications.set(i.id, Date.now());
     if (i.erreur === ACCES_RETIRE) return;
     try {
@@ -279,6 +284,16 @@ export const IntegrationService = {
     const apres = await prisma.integration.findMany({ where: { userId }, select: { derniereSync: true } });
     const dates = apres.flatMap((i) => (i.derniereSync ? [i.derniereSync.getTime()] : []));
     return { version: dates.length ? String(Math.max(...dates)) : null };
+  },
+
+  /** Les comptes dont l'app est ouverte (canal temps réel) : leurs boîtes sont regardées toutes les quelques secondes. */
+  async verifierConnectes(userIds: string[]) {
+    if (!userIds.length) return;
+    const liste = await prisma.integration.findMany({
+      where: { userId: { in: userIds } },
+      include: { user: { select: { role: true, essaiJusqua: true, abonnementFormule: true, abonnementPeriode: true, abonnementFinLe: true } } },
+    });
+    await Promise.all(liste.filter((i) => etatAbonnement(i.user).pro).map((i) => this._verifierUne(i, false, INTERVALLE_RAPIDE)));
   },
 
   /** App fermée : regarde chaque boîte Pro et prévient de ce qui arrive. L'app ouverte fait ce travail elle-même et affiche le mail : pas besoin de notification en plus. */
