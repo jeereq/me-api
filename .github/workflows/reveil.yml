@@ -1,0 +1,26 @@
+name: Réveil du serveur
+
+# Sur un hébergement gratuit (Render…), le serveur s'endort après 15 minutes sans visite, et ses tâches planifiées
+# (rappels, nouveaux mails) avec lui. Un serveur endormi ne peut pas se réveiller seul : ce rendez-vous, lui, vient de l'extérieur.
+# Réglage : Settings > Secrets and variables > Actions > Variables > `API_URL` = https://ton-serveur.onrender.com
+# Sans cette variable, le rendez-vous ne fait rien. GitHub peut retarder une exécution de quelques minutes aux heures chargées.
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  reveil:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Appeler /api/health
+        env:
+          API_URL: ${{ vars.API_URL }}
+        run: |
+          if [ -z "$API_URL" ]; then echo "API_URL n'est pas réglée : rien à réveiller."; exit 0; fi
+          # Un réveil à froid peut prendre une minute : on patiente, et on réessaie une fois.
+          curl --fail --silent --show-error --max-time 100 --retry 2 --retry-delay 15 --retry-all-errors "${API_URL%/}/api/health" | head -c 300
+          echo
