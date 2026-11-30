@@ -266,6 +266,25 @@ L'app ouverte laisse une requête **long polling** ouverte (25 s au plus). Le se
 
 Tant qu'un compte a une attente ouverte, sa boîte Gmail ou Outlook est regardée toutes les 10 s (`src/cron/temps-reel.ts`) : un simple repère, relu en entier seulement s'il change. Personne d'ouvert : aucun appel aux fournisseurs. Le polling habituel de l'app reste le filet de sécurité. Le journal est **en mémoire** : avec plusieurs instances, un événement publié sur l'une n'atteint pas un appareil connecté à l'autre, qui le rattrape à sa prochaine relecture. Ce n'est pas du push fournisseur (Gmail Pub/Sub, webhooks Microsoft Graph) : l'arrivée d'un mail est vue en 10 s environ, pas à la milliseconde.
 
+## Push des boîtes (Gmail et Outlook)
+
+Facultatif. Sans réglage, le serveur regarde lui-même les boîtes (toutes les 10 s si l'app est ouverte, toutes les 2 min sinon) : rien ne change. Avec le push, **Gmail et Outlook préviennent le serveur dès qu'un mail arrive** : la boîte est relue dans la seconde, l'app ouverte l'affiche par le canal temps réel, et la notification de nouveau mail part sans attendre le passage de 2 minutes. Réservé aux comptes Pro, comme la surveillance des boîtes.
+
+Le serveur crée l'abonnement tout seul à la prochaine synchro d'un compte connecté, et le renouvelle avant son terme (Gmail : 7 jours, Outlook : moins de 3 jours). Un abonnement refusé est réessayé une heure plus tard, sans bloquer la synchro.
+
+**Outlook / Microsoft 365** (rien à faire dans le portail Azure, `Mail.ReadWrite` suffit) :
+1. `PUBLIC_URL` en **https**, joignable depuis Internet.
+2. `PUSH_SECRET` : une longue chaîne aléatoire (16 caractères au moins ; `openssl rand -hex 24`).
+
+**Gmail** (Google Cloud, le projet qui porte déjà le client OAuth) :
+1. Activer l'API **Cloud Pub/Sub**.
+2. Pub/Sub > Sujets > **Créer un sujet** (ex. `gmail-me`). Copier son nom complet : `projects/<projet>/topics/gmail-me`.
+3. Sur ce sujet, onglet Autorisations > **Ajouter un principal** `gmail-api-push@system.gserviceaccount.com` avec le rôle **Éditeur Pub/Sub** (Pub/Sub Publisher). Sans cela, Gmail ne peut pas publier.
+4. Sur le sujet, **Créer un abonnement** de type **Push**, adresse : `{PUBLIC_URL}/api/push/google?jeton={PUSH_SECRET}`. Garder l'accusé de réception à 10 s.
+5. Variables : `PUSH_SECRET` et `GMAIL_PUBSUB_TOPIC=projects/<projet>/topics/gmail-me`.
+
+Redémarrer le serveur ; les abonnements se créent à la prochaine synchro (15 min) ou en reconnectant un compte. Le secret passe dans l'adresse (Pub/Sub ne signe pas autrement ses envois) : ne le publie pas, et change-le si besoin (les abonnements se recréent seuls). Routes : `POST /api/push/google` et `POST /api/push/microsoft/:id`, sans connexion mais protégées par le secret ; elles répondent tout de suite, la boîte est relue ensuite.
+
 ## Tâches planifiées, plusieurs instances
 
 Les rappels (toutes les 5 min), la synchro des comptes connectés (toutes les 15 min) et l'analyse des mails préparée à l'avance (toutes les 15 min, 7 minutes après la synchro) tournent dans le processus du serveur. Un **verrou à bail dans la base** (table `VerrouCron`) garantit qu'un seul passage tourne à la fois, même avec plusieurs instances ou un redémarrage en plein passage : si l'instance tombe, son bail expire et une autre reprend au passage suivant.

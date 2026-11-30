@@ -34,6 +34,8 @@ export type Elements = {
   boites?: BoitePartagee[];
   /** Les derniers mails vus en ouvrant un dossier (200 au plus) : de quoi les lire ou y répondre ensuite. */
   vus?: MailImporte[];
+  /** L'abonnement push de la boîte chez le fournisseur (Gmail Pub/Sub, Outlook Graph) : de quoi le renouveler avant son terme. */
+  push?: { id: string; expireLe: number; essaiLe?: number };
 };
 
 export type Jetons = { accessToken: string; refreshToken?: string | null; expiresAt?: Date | null };
@@ -108,6 +110,8 @@ export interface Connecteur {
   repondre?(jetons: Jetons, r: ReponseMail): Promise<{ lien?: string }>;
   /** Un repère léger de l'état de la boîte : s'il change, le compte vaut d'être relu. Un appel ou deux, jamais la lecture des mails. */
   empreinte?(jetons: Jetons, o: { boitesPartagees?: string[] }): Promise<string>;
+  /** Demande au fournisseur de frapper `url` dès qu'un mail arrive (ou renouvelle l'abonnement `abonnement`) ; rend l'abonnement et son terme. */
+  abonnerPush?(jetons: Jetons, o: { url: string; secret: string; topic: string; abonnement?: { id: string; expireLe: number } }): Promise<{ id: string; expireLe: number }>;
   /** La signature déjà utilisée sur ce compte, en texte ; vide si aucune n'est trouvée. */
   signature?(jetons: Jetons): Promise<string>;
   /** Une pièce jointe d'un mail, pour l'ouvrir. */

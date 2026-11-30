@@ -8,6 +8,7 @@ import { jsonPropre } from '../utils/json.js';
 import { prisma } from '../utils/prisma.js';
 import { boitesValides, chargementValide, choixValides, mailGarde, mailsAAnnoncer, mailsApresTri, prefsDeSource, type MailImporte } from './integrations/choix.js';
 import { NotificationService } from './NotificationService.js';
+import { aRenouveler, AVANCE_RENOUVELLEMENT, configPush, urlPush } from './PushFournisseurs.js';
 import { TempsReel } from './TempsReel.js';
 import { personnesTrouvees } from './integrations/personnes.js';
 import { adresses, avecSignature, ErreurSaisie, signatureChoisie, signaturesValides, type PieceAJoindre, type SignatureMail } from './integrations/ecriture.js';
@@ -50,6 +51,8 @@ export const connecteur = (nom: string) => {
 const INTERVALLE_VERIFICATION = 25_000;
 /** Pour un compte dont l'app est ouverte (canal temps réel) : on regarde la boîte presque en continu. */
 const INTERVALLE_RAPIDE = 8_000;
+/** Après un push du fournisseur : on relit presque tout de suite, sans enchaîner les relectures sur une rafale. */
+const INTERVALLE_PUSH = 2_000;
 /** Un mail arrivé juste avant la dernière relecture a pu lui échapper. */
 const MARGE_ANNONCE = 10 * 60 * 1000;
 const verifications = new Map<string, number>();
@@ -241,9 +244,11 @@ export const IntegrationService = {
       // Les mails vus dans les dossiers restent : ils ne viennent pas de cet import.
       const vus = donneesDe(i).vus;
       const repere = o.empreinte ?? donneesDe(i).empreinte;
-      await prisma.integration.update({ where: { id }, data: { donnees: protege({ ...donnees, ...(vus?.length ? { vus } : {}), ...(repere ? { empreinte: repere } : {}) }), derniereSync: new Date(), erreur: null } });
+      const push = donneesDe(i).push;
+      await prisma.integration.update({ where: { id }, data: { donnees: protege({ ...donnees, ...(vus?.length ? { vus } : {}), ...(repere ? { empreinte: repere } : {}), ...(push ? { push } : {}) }), derniereSync: new Date(), erreur: null } });
       // Les appareils ouverts relisent tout de suite : le mail s'affiche sans attendre leur prochaine question.
       TempsReel.publier(i.user.id, 'mails');
+      await this.assurerPush(id).catch((e) => console.error('Abonnement push', i.fournisseur, e));
       // Un compte qui vient d'être connecté n'a rien de nouveau : tout y serait annoncé. Une panne de notification ne casse pas la relecture.
       if (o.annoncer && i.derniereSync) {
         const d = local(new Date(i.derniereSync.getTime() - MARGE_ANNONCE), i.user.fuseau);
@@ -284,6 +289,54 @@ export const IntegrationService = {
     const apres = await prisma.integration.findMany({ where: { userId }, select: { derniereSync: true } });
     const dates = apres.flatMap((i) => (i.derniereSync ? [i.derniereSync.getTime()] : []));
     return { version: dates.length ? String(Math.max(...dates)) : null };
+  },
+
+  /**
+   * Abonne la boîte au push de son fournisseur (Gmail Pub/Sub, Outlook Graph), ou renouvelle l'abonnement avant son terme.
+   * Sans effet si le push n'est pas réglé sur le serveur, si le service ne sait pas faire ou si le compte n'est pas Pro.
+   */
+  async assurerPush(id: string) {
+    const cfg = configPush();
+    const i = await prisma.integration.findUnique({ where: { id }, include: { user: { select: { role: true, essaiJusqua: true, abonnementFormule: true, abonnementPeriode: true, abonnementFinLe: true } } } });
+    if (!i || i.erreur === ACCES_RETIRE) return;
+    const google = i.fournisseur === 'GOOGLE';
+    if (!(google ? cfg.google : i.fournisseur === 'MICROSOFT' && cfg.microsoft)) return;
+    const c = parFournisseur(i.fournisseur);
+    if (!c.abonnerPush || !etatAbonnement(i.user).pro) return;
+    const actuel = donneesDe(i).push;
+    if (!aRenouveler(actuel, Date.now(), google ? AVANCE_RENOUVELLEMENT.GOOGLE : AVANCE_RENOUVELLEMENT.MICROSOFT)) return;
+    let suivant: Elements['push'];
+    try {
+      const a = await c.abonnerPush(await jetonsValides(i), { url: urlPush(cfg, google ? 'google' : 'microsoft', i.id), secret: cfg.secret, topic: cfg.topic, abonnement: actuel?.id ? actuel : undefined });
+      suivant = { id: a.id, expireLe: a.expireLe };
+    } catch (e) {
+      if (!(e instanceof ErreurExterne)) console.error('Abonnement push', i.fournisseur, e);
+      else console.error('Abonnement push refusé', i.fournisseur, e.message);
+      suivant = { id: actuel?.id ?? '', expireLe: actuel?.expireLe ?? 0, essaiLe: Date.now() };
+    }
+    // On relit la ligne : la synchro a pu l'écrire entre-temps.
+    const frais = await prisma.integration.findUnique({ where: { id } });
+    if (frais) await prisma.integration.update({ where: { id }, data: { donnees: protege({ ...donneesDe(frais), push: suivant }) } });
+  },
+
+  /**
+   * Le fournisseur dit qu'il y a du neuf dans cette boîte : on la relit tout de suite. L'app ouverte affiche le mail elle-même ;
+   * fermée, la notification de nouveau mail part comme d'habitude. Compte non Pro ou boîte inconnue : on ignore sans bruit.
+   */
+  async pousser(filtre: { id: string } | { fournisseur: Fournisseur; compte: string }) {
+    const liste = await prisma.integration.findMany({
+      where: 'id' in filtre ? { id: filtre.id } : { fournisseur: filtre.fournisseur, compte: { equals: filtre.compte, mode: 'insensitive' } },
+      include: { user: { select: { id: true, role: true, essaiJusqua: true, abonnementFormule: true, abonnementPeriode: true, abonnementFinLe: true, espace: { select: { data: true } } } } },
+    });
+    let relues = 0;
+    for (const i of liste.filter((x) => etatAbonnement(x.user).pro)) {
+      const notifs = (i.user.espace?.data as { notifs?: { mails?: boolean } } | null | undefined)?.notifs;
+      const appOuverte = TempsReel.connectes().includes(i.user.id);
+      // Quelques secondes de répit : une rafale de notifications (lu, rangé…) ne relit pas la boîte à chaque fois.
+      await this._verifierUne(i, !appOuverte && notifs?.mails !== false, INTERVALLE_PUSH);
+      relues += 1;
+    }
+    return relues;
   },
 
   /** Les comptes dont l'app est ouverte (canal temps réel) : leurs boîtes sont regardées toutes les quelques secondes. */
