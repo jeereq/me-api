@@ -4,6 +4,7 @@ import { EmailService } from '../EmailService.js';
 import { emailRappels } from '../rappels-email.js';
 import { PushService } from '../PushService.js';
 import { SmsService } from '../SmsService.js';
+import { TempsReel } from '../TempsReel.js';
 import { composerSms } from '../sms/asmsc.js';
 
 type Prefs = { app?: boolean; email?: boolean; sms?: boolean };
@@ -33,6 +34,7 @@ export const Envois = {
       skipDuplicates: true,
     });
     if (!cree.count) return { nouveau: false, mail: false, sms: false };
+    TempsReel.publier(userId, 'notifs');
     const u = await prisma.user.findUnique({ where: { id: userId }, select: { nom: true, email: true, emailVerifie: true, espace: { select: { data: true } } } });
     if (!u) return { nouveau: true, mail: false, sms: false };
     const prefs = ((u.espace?.data as { notifs?: Prefs } | null)?.notifs ?? {}) as Prefs;

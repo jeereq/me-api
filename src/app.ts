@@ -16,6 +16,7 @@ import { initVivantCron } from './cron/vivant.js';
 import { initJustificatifsCron } from './cron/justificatifs.js';
 import { initAnalysesCron } from './cron/analyses.js';
 import { initSynchronisationCron } from './cron/synchronisation.js';
+import { initTempsReelCron } from './cron/temps-reel.js';
 import integrationRoutes from './routes/integration.routes.js';
 import justificatifRoutes from './routes/justificatif.routes.js';
 import contactRoutes from './routes/contact.routes.js';
@@ -104,6 +105,7 @@ app.listen(port, () => {
     return;
   }
   initSynchronisationCron();
+  initTempsReelCron();
   initRappelsCron();
   initVivantCron();
   initJustificatifsCron();

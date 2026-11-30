@@ -6,6 +6,7 @@ import { EquipeService } from './EquipeService.js';
 import type { Operation } from '../commun/patch.js';
 import { ecrireDifferences, ecrireEspace, lireEspace, type ResultatEcriture, type TableEspace } from './espaces/document.js';
 import { NotificationService } from './NotificationService.js';
+import { quoiEquipe, TempsReel } from './TempsReel.js';
 
 /** L'espace partagé d'une équipe, rangé par `equipeId`. Mêmes révisions et mêmes conflits que l'espace privé. */
 const table: TableEspace = {
@@ -33,6 +34,16 @@ async function prevenirAffectes(equipeId: string, acteurId: string, avant: unkno
   }
 }
 
+/** Les membres de l'équipe qui ont l'app ouverte relisent l'espace tout de suite (`equipe:<id>:<révision>`). Une panne ne gêne pas l'écriture. */
+async function prevenirMembres(equipeId: string, revision: number) {
+  try {
+    const membres = await prisma.equipeMembre.findMany({ where: { equipeId }, select: { userId: true } });
+    TempsReel.publierA(membres.map((m) => m.userId), `${quoiEquipe(equipeId)}:${revision}`);
+  } catch (err) {
+    console.error('Temps réel équipe', err);
+  }
+}
+
 export const EspaceEquipeService = {
   /** Lire : tous les membres, lecteurs compris. `monRole` refuse déjà une équipe dont on n'est pas membre. */
   async get(equipeId: string, userId: string) {
@@ -49,7 +60,10 @@ export const EspaceEquipeService = {
     // L'ancienne version ne se relit que s'il y a des tâches affectées à comparer.
     const avant = aDesAffectations(data) ? (await lireEspace(table, equipeId))?.data : undefined;
     const r = await ecrireEspace(table, equipeId, data, baseRevision);
-    if (!('conflit' in r)) await prevenirAffectes(equipeId, userId, avant, data, r.revision);
+    if (!('conflit' in r)) {
+      await prevenirMembres(equipeId, r.revision);
+      await prevenirAffectes(equipeId, userId, avant, data, r.revision);
+    }
     return r;
   },
 
@@ -57,6 +71,7 @@ export const EspaceEquipeService = {
   async patch(equipeId: string, userId: string, operations: Operation[], baseRevision: number): Promise<ResultatEcriture> {
     assertPeutEcrire(await EquipeService.monRole(equipeId, userId));
     const { resultat, avant, apres } = await ecrireDifferences(table, equipeId, operations, baseRevision);
+    if (!('conflit' in resultat)) await prevenirMembres(equipeId, resultat.revision);
     if (!('conflit' in resultat) && apres && aDesAffectations(apres)) await prevenirAffectes(equipeId, userId, avant, apres, resultat.revision);
     return resultat;
   },

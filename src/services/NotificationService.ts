@@ -4,6 +4,7 @@ import { adresseApp } from './comptes/emails.js';
 import { EmailService } from './EmailService.js';
 import { emailRappels } from './rappels-email.js';
 import { PushService } from './PushService.js';
+import { TempsReel } from './TempsReel.js';
 import { composerSms, rappelsParSms, rappelSecondaire, texteRappels } from './sms/asmsc.js';
 import { SmsService } from './SmsService.js';
 import { aDroit, avisAbonnement, etatAbonnement, type AvisAbonnement } from './abonnements/offres.js';
@@ -81,6 +82,7 @@ export const NotificationService = {
         data: nouveaux.map((r) => ({ userId: u.id, cle: r.cle, titre: r.titre, corps: r.corps, mode: r.mode, quand: r.quand, lu: prefs.app === false })),
         skipDuplicates: true,
       });
+      if (nouveaux.length) TempsReel.publier(u.id, 'notifs');
       const enPush = nouveaux.filter((r) => r.canaux?.push !== false && horsApp(r));
       if (enPush.length && prefs.app !== false) {
         // Un seul push par passage : le rappel s'il est seul, sinon un résumé.
@@ -128,6 +130,7 @@ export const NotificationService = {
     });
     if (!avis) return;
     const { count } = await prisma.notification.createMany({ data: [{ userId: u.id, cle: avis.cle, titre: avis.titre, corps: avis.corps, mode: 'briefing', quand, lu: false }], skipDuplicates: true });
+    if (count) TempsReel.publier(u.id, 'notifs');
     if (count) await PushService.envoyer(u.id, { titre: avis.titre, corps: avis.corps, mode: 'briefing', url: '/', tag: avis.cle });
   },
 
@@ -154,6 +157,7 @@ export const NotificationService = {
       .slice(-MAX_RATTRAPES);
     if (!dus.length) return;
     await prisma.notification.createMany({ data: dus.map((r) => ({ userId, cle: r.cle, titre: r.titre, corps: r.corps, mode: r.mode, quand: r.quand, lu: false })), skipDuplicates: true });
+    TempsReel.publier(userId, 'notifs');
   },
 
   /**
@@ -175,7 +179,10 @@ export const NotificationService = {
       const r = rapportDepenses(f, x.periode, x.jour, o.aujourdhui, e.categories ?? []);
       const a = avisRapport(r);
       const { count } = await prisma.notification.createMany({ data: [{ userId: u.id, cle: x.cle, titre: a.titre, corps: a.corps, mode: 'briefing', quand: `${x.jour}T${x.heure}`, lu: !o.push }], skipDuplicates: true });
-      if (count) nouveaux.push({ cle: x.cle, rapport: r, avis: a });
+      if (count) {
+        nouveaux.push({ cle: x.cle, rapport: r, avis: a });
+        TempsReel.publier(u.id, 'notifs');
+      }
     }
     if (!nouveaux.length) return;
     const app = adresseApp();
@@ -202,6 +209,7 @@ export const NotificationService = {
     const a = annonceMails(integration, mails);
     const { date, heure } = local(maintenant, u.fuseau);
     const { count } = await prisma.notification.createMany({ data: [{ userId: u.id, cle: a.cle, titre: a.titre, corps: a.corps, mode: 'briefing', quand: `${date}T${heure}`, lu: prefs.app === false }], skipDuplicates: true });
+    if (count) TempsReel.publier(u.id, 'notifs');
     if (count && prefs.app !== false) await PushService.envoyer(u.id, { titre: a.titre, corps: a.corps, mode: 'briefing', url: a.url, tag: a.cle });
   },
 
@@ -232,6 +240,7 @@ export const NotificationService = {
       data: [{ userId, cle: a.cle, titre: a.titre, corps: a.corps, mode: 'briefing', quand: (o.maintenant ?? new Date()).toISOString().slice(0, 16), lu: coupe }],
       skipDuplicates: true,
     });
+    if (count) TempsReel.publier(userId, 'notifs');
     if (count && !coupe) await PushService.envoyer(userId, { titre: a.titre, corps: a.corps, mode: 'briefing', url: a.url ?? '/notifications', tag: a.cle }).catch((e) => console.error('Push avis', e));
     return count > 0;
   },
@@ -277,6 +286,7 @@ export const NotificationService = {
         skipDuplicates: true,
       });
       if (!count) continue;
+      TempsReel.publier(userId, 'notifs');
       const genres = new Set(liste.map((a) => a.genre));
       const seulementSuivi = liste.every((a) => a.role === 'suit');
       const resume = `${qui} ${seulementSuivi ? "t'a ajouté au suivi de" : "t'a confié"} ${avis.length} ${genres.size === 1 ? PLURIEL_AFFECTATION[liste[0].genre] : 'éléments'}`;
@@ -311,6 +321,7 @@ export const NotificationService = {
     const u = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
     const r: Rappel = { quand: new Date().toISOString().slice(0, 16), titre: 'Essai de notification', corps: 'Si tu lis ceci, les rappels de Me fonctionnent.', mode: 'briefing', cle: `test|${Date.now()}` };
     await prisma.notification.create({ data: { userId, cle: r.cle, titre: r.titre, corps: r.corps, mode: r.mode, quand: r.quand } });
+    TempsReel.publier(userId, 'notifs');
     const push = await PushService.envoyer(userId, { titre: r.titre, corps: r.corps, mode: r.mode, tag: r.cle });
     if (!EmailService.configure()) return { email: false, push, raison: "SendGrid n'est pas configuré sur le serveur." };
     if (!u.emailVerifie) return { email: false, push, raison: 'Confirme ton adresse email pour en recevoir.' };
