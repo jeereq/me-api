@@ -293,6 +293,8 @@ Les rappels (toutes les 5 min), la synchro des comptes connectés (toutes les 15
 
 **Rappel d'absence** : si le compte n'a pas ouvert Me depuis 2 jours, une notification et un push partent le matin, une fois à 2, 5, 10 et 21 jours (`notifs.absence: false` pour le couper). La dernière visite est le plus récent de `User.updatedAt` (l'app écrit le fuseau à chaque ouverture) et `Espace.majLe`.
 
+**Le réveil depuis l'extérieur** : un serveur endormi ne peut pas se réveiller seul, et le rappel du matin n'arrive alors qu'à l'ouverture de l'app. Le dépôt contient un rendez-vous GitHub Actions (`.github/workflows/reveil.yml`) qui appelle `/api/health` toutes les 10 minutes. Il suffit de régler la variable de dépôt **`API_URL`** (Settings > Secrets and variables > Actions > Variables), par exemple `https://me-api.onrender.com`. Sans elle, il ne fait rien. GitHub peut retarder une exécution de quelques minutes, et suspend les rendez-vous d'un dépôt public sans activité depuis 60 jours (un commit suffit à les relancer) ; au réveil, le serveur rattrape les rappels des 45 dernières minutes.
+
 Pour ne faire tourner les tâches que sur une instance, mets `RUN_CRONS=false` sur les autres (par défaut, toutes les instances les lancent, ce qui reste sûr grâce au verrou).
 
 ## Sauvegardes
