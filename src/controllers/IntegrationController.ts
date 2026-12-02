@@ -2,6 +2,7 @@ import { randomBytes } from 'crypto';
 import type { Request, Response } from 'express';
 
 import { TempsReel } from '../services/TempsReel.js';
+import { apercuSignatureHtml } from '../services/integrations/signature-html.js';
 import { IntegrationService, lireState } from '../services/IntegrationService.js';
 import { enTetesPiece, MAX_PIECES_OCTETS } from '../services/integrations/ecriture.js';
 import { expliquerRefus } from '../services/integrations/erreurs.js';
@@ -212,6 +213,12 @@ fetch('jeton', { method: 'POST', headers: { 'Content-Type': 'application/json' }
   nouveautes: async (req: Request, res: Response) => {
     res.json(await IntegrationService.nouveautes(req.user!.id));
   },
+
+  /** Ce que donnera un HTML collé : nettoyé, en texte simple, et mis en forme comme à l'écran. */
+  apercuSignature: async (req: Request, res: Response) => {
+    res.json(apercuSignatureHtml(req.body.html));
+  },
+
   signature: async (req: Request, res: Response) => {
     res.json(await IntegrationService.signatureDuCompte(req.user!.id, req.params.id));
   },

@@ -13,6 +13,8 @@ import { FIL_MAX, vide, type ChargementMails, type Connecteur, type DossierMail,
 
 const GRAPH = 'https://graph.microsoft.com/v1.0/me';
 const GRAPH_RACINE = 'https://graph.microsoft.com/v1.0';
+/** Le corps d'un nouveau mail : en HTML quand la signature est mise en forme, en texte simple sinon. */
+const corpsGraph = (v: { texte: string; html?: string }) => (v.html ? { contentType: 'HTML', content: v.html } : { contentType: 'Text', content: v.texte });
 /** La racine des appels pour une boîte : la sienne (`/me`), ou une boîte partagée (`/users/{adresse}`). */
 const racine = (boite?: string) => (boite ? `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(boite)}` : GRAPH);
 // Lecture ET écriture : lire et écrire des mails, tenir l'agenda et les tâches To Do depuis Me.
@@ -334,12 +336,12 @@ export const microsoft: Connecteur = {
     const url = `${racine(r.boite)}/messages/${encodeURIComponent(r.mailId)}`;
     // Sans choix ni fichier, comme « Répondre à tous » : Graph reprend l'objet, le fil et toutes les personnes du mail.
     if (!r.dest && !r.pieces?.length) {
-      await json('Outlook', `${url}/replyAll`, corpsJson(accessToken, 'POST', { comment: texteEnHtml(r.texte) }));
+      await json('Outlook', `${url}/replyAll`, corpsJson(accessToken, 'POST', { comment: r.html ?? texteEnHtml(r.texte) }));
       return {};
     }
     // Sinon un brouillon : on y fixe les destinataires choisis et on y joint les fichiers, puis il part.
     const pieces = verifierPieces(r.pieces ?? []);
-    const brouillon = await json<{ id: string }>('Outlook', `${url}/${r.dest ? 'createReply' : 'createReplyAll'}`, corpsJson(accessToken, 'POST', { comment: texteEnHtml(r.texte) }));
+    const brouillon = await json<{ id: string }>('Outlook', `${url}/${r.dest ? 'createReply' : 'createReplyAll'}`, corpsJson(accessToken, 'POST', { comment: r.html ?? texteEnHtml(r.texte) }));
     await finirBrouillon(accessToken, racine(r.boite), brouillon.id, pieces, r.dest ? { toRecipients: versGraph(r.dest.a), ccRecipients: versGraph(r.dest.cc) } : undefined);
     return {};
   },
@@ -578,11 +580,11 @@ export const microsoft: Connecteur = {
   async envoyer({ accessToken }, n) {
     const v = verifierNouveau(n);
     if (v.pieces?.length) {
-      const brouillon = await json<{ id: string }>('Outlook', `${GRAPH}/messages`, corpsJson(accessToken, 'POST', { subject: v.sujet, body: { contentType: 'Text', content: v.texte }, toRecipients: versGraph(v.a), ccRecipients: versGraph(v.cc) }));
+      const brouillon = await json<{ id: string }>('Outlook', `${GRAPH}/messages`, corpsJson(accessToken, 'POST', { subject: v.sujet, body: corpsGraph(v), toRecipients: versGraph(v.a), ccRecipients: versGraph(v.cc) }));
       await finirBrouillon(accessToken, GRAPH, brouillon.id, v.pieces);
       return {};
     }
-    await json('Outlook', `${GRAPH}/sendMail`, corpsJson(accessToken, 'POST', { message: { subject: v.sujet, body: { contentType: 'Text', content: v.texte }, toRecipients: versGraph(v.a), ccRecipients: versGraph(v.cc) }, saveToSentItems: true }));
+    await json('Outlook', `${GRAPH}/sendMail`, corpsJson(accessToken, 'POST', { message: { subject: v.sujet, body: corpsGraph(v), toRecipients: versGraph(v.a), ccRecipients: versGraph(v.cc) }, saveToSentItems: true }));
     return {};
   },
 

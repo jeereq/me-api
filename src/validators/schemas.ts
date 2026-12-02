@@ -212,7 +212,7 @@ export const patchIntegrationSchema = integrationParamsSchema.extend({
       agendas: z.array(z.string().min(1).max(300)).max(50).optional(),
       boitesPartagees: z.array(z.string().trim().email('Adresse de boîte partagée invalide.').max(320)).max(10, 'Dix boîtes partagées au plus.').optional(),
       chargement: z.object({ jours: z.number().int().min(1).max(90).optional(), max: z.number().int().min(10).max(100).optional() }).optional(),
-      signatures: z.array(z.object({ id: z.string().min(1).max(40), nom: z.string().trim().min(1).max(60), texte: z.string().trim().min(1, 'Écris le texte de la signature.').max(2000) })).max(10, 'Dix signatures au plus.').optional(),
+      signatures: z.array(z.object({ id: z.string().min(1).max(40), nom: z.string().trim().min(1).max(60), texte: z.string().trim().max(2000).default(''), /** La signature mise en forme (HTML collé) ; le serveur la nettoie. */ html: z.string().max(40_000).optional() }).refine((s) => !!s.texte || !!s.html?.trim(), { message: 'Écris le texte de la signature.' })).max(10, 'Dix signatures au plus.').optional(),
       signatureDefaut: z.string().max(40).nullable().optional(),
       analyseAuto: z.boolean().optional(),
     })
@@ -230,6 +230,8 @@ const rendezvous = {
   lieu: z.string().max(300).optional(),
   journee: z.boolean().optional(),
 };
+
+export const apercuSignatureSchema = integrationParamsSchema.extend({ body: z.object({ html: z.string().max(40_000) }) });
 
 export const repondreMailSchema = integrationParamsSchema.extend({ body: z.object({ mail: z.string().min(1).max(500), /** Le fil du mail : il peut avoir changé de dernier message depuis l'ouverture. */ fil: z.string().max(500).optional(), texte: z.string().min(1, 'Écris ta réponse avant de l’envoyer.').max(20_000), /** Les destinataires choisis ; absents, la réponse va à toutes les personnes du mail. */ a: z.array(z.string().min(3).max(320)).min(1).max(50).optional(), cc: z.array(z.string().min(3).max(320)).max(50).optional(), /** La signature choisie ; `null` : aucune ; absente : celle par défaut. */ signature: z.string().max(40).nullable().optional() }) });
 export const lireMailSchema = z.object({ params: z.object({ id: z.string().min(1), mail: z.string().min(1).max(500) }) });

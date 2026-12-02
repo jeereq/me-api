@@ -11,7 +11,7 @@ import { NotificationService } from './NotificationService.js';
 import { aRenouveler, AVANCE_RENOUVELLEMENT, configPush, urlPush } from './PushFournisseurs.js';
 import { TempsReel } from './TempsReel.js';
 import { personnesTrouvees } from './integrations/personnes.js';
-import { adresses, avecSignature, ErreurSaisie, signatureChoisie, signaturesValides, type PieceAJoindre, type SignatureMail } from './integrations/ecriture.js';
+import { adresses, avecSignature, corpsAvecSignatureHtml, ErreurSaisie, signatureChoisie, signaturesValides, trouverSignature, type PieceAJoindre, type SignatureMail } from './integrations/ecriture.js';
 import { google } from './integrations/google.js';
 import { ACCES_RETIRE } from './integrations/erreurs.js';
 import { ErreurExterne, exiger, local } from './integrations/http.js';
@@ -67,6 +67,8 @@ const donneesDe = (i: Integration) => horsCoffre<Elements>(i.donnees) ?? vide();
 const protege = (v: unknown) => enCoffre(jsonPropre(v)) as unknown as Prisma.InputJsonObject;
 
 const signe = (i: Integration, texte: string, choix?: string | null) => avecSignature(texte, signatureChoisie(prefsCompte(i), choix));
+/** Le message en HTML si la signature choisie est mise en forme ; sinon rien, et le mail part en texte simple. */
+const signeHtml = (i: Integration, texte: string, choix?: string | null) => corpsAvecSignatureHtml(texte, trouverSignature(prefsCompte(i), choix));
 
 const publique = (i: Integration) => ({
   id: i.id,
@@ -534,7 +536,7 @@ export const IntegrationService = {
     // Des destinataires choisis, vérifiés ; sans choix, la réponse va à toutes les personnes du mail.
     const dest = choix?.a?.length ? { a: adresses(choix.a.join(',')), cc: adresses((choix.cc ?? []).join(',')) } : undefined;
     // Relire le compte après un envoi ne sert à rien : la réponse part dans les messages envoyés, pas dans la réception.
-    return this._ecrire(() => c.repondre!(jetons, { mailId: m.id, fil: m.fil, a: m.adresse || m.contact, sujet: m.sujet, texte: signe(i, texte, signature), messageId: m.messageId, references: m.references, boite: m.boite, dest, moi: this._mesAdresses(i, m.boite), ...(pieces.length ? { pieces } : {}) }), i, false);
+    return this._ecrire(() => c.repondre!(jetons, { mailId: m.id, fil: m.fil, a: m.adresse || m.contact, sujet: m.sujet, texte: signe(i, texte, signature), ...(signeHtml(i, texte, signature) ? { html: signeHtml(i, texte, signature) } : {}), messageId: m.messageId, references: m.references, boite: m.boite, dest, moi: this._mesAdresses(i, m.boite), ...(pieces.length ? { pieces } : {}) }), i, false);
   },
 
   _mesAdresses(i: Integration, boite?: string) {
@@ -661,7 +663,7 @@ export const IntegrationService = {
   /** Écrit un nouveau mail depuis le compte : destinataires séparés par des virgules. */
   async envoyer(userId: string, id: string, m: { a: string; cc?: string; sujet?: string; texte: string; signature?: string | null }, pieces: PieceAJoindre[] = []) {
     const { i, c, jetons } = await this._pourEcrire(userId, id, 'envoyer');
-    return this._ecrire(() => c.envoyer!(jetons, { a: adresses(m.a), cc: adresses(m.cc), sujet: m.sujet ?? '', texte: signe(i, m.texte, m.signature), ...(pieces.length ? { pieces } : {}) }), i, false);
+    return this._ecrire(() => c.envoyer!(jetons, { a: adresses(m.a), cc: adresses(m.cc), sujet: m.sujet ?? '', texte: signe(i, m.texte, m.signature), ...(signeHtml(i, m.texte, m.signature) ? { html: signeHtml(i, m.texte, m.signature) } : {}), ...(pieces.length ? { pieces } : {}) }), i, false);
   },
 
   async creerEvenement(userId: string, id: string, e: Omit<EcritureEvenement, 'fuseau'>) {

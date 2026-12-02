@@ -159,7 +159,7 @@ export interface Connecteur {
 }
 
 /** Une réponse à envoyer : le message d'origine, et le texte écrit dans Me. */
-export type ReponseMail = { mailId: string; fil?: string; a: string; sujet: string; texte: string; messageId?: string; references?: string; /** Boîte partagée d'où part la réponse. */ boite?: string; /** Les destinataires choisis ; absents, la réponse va à toutes les personnes du mail. */ dest?: { a: string[]; cc: string[] }; /** Les adresses du compte, pour ne pas s'écrire à soi-même. */ moi?: string[]; pieces?: PieceAJoindre[] };
+export type ReponseMail = { mailId: string; fil?: string; a: string; sujet: string; texte: string; /** Le même message en HTML, quand la signature choisie est mise en forme. */ html?: string; messageId?: string; references?: string; /** Boîte partagée d'où part la réponse. */ boite?: string; /** Les destinataires choisis ; absents, la réponse va à toutes les personnes du mail. */ dest?: { a: string[]; cc: string[] }; /** Les adresses du compte, pour ne pas s'écrire à soi-même. */ moi?: string[]; pieces?: PieceAJoindre[] };
 /** Les personnes qu'une réponse à tous atteindrait. */
 export type Destinataires = { a: Personne[]; cc: Personne[] };
 /** Où se trouve un mail : son fil, et la boîte partagée qui le contient (absente = la boîte du compte). */
