@@ -266,7 +266,7 @@ export const google: Connecteur = {
   async repondre({ accessToken }, r) {
     // Sans choix, la réponse va à tout le monde, comme « Répondre à tous » : personne ne disparaît du fil.
     const tous = r.dest ?? (await this.destinataires!({ accessToken }, { mailId: r.mailId, boite: r.boite, moi: r.moi ?? [] }).then((d) => ({ a: d.a.map((p) => p.adresse), cc: d.cc.map((p) => p.adresse) })).catch(() => null));
-    const message = messageRfc822({ a: tous?.a.length ? tous.a : r.a, cc: tous?.a.length ? tous.cc : [], sujet: r.sujet, texte: r.texte, messageId: r.messageId, references: r.references, pieces: r.pieces });
+    const message = messageRfc822({ a: tous?.a.length ? tous.a : r.a, cc: tous?.a.length ? tous.cc : [], sujet: r.sujet, texte: r.texte, html: r.html, messageId: r.messageId, references: r.references, pieces: r.pieces });
     const env = await envoyerGmail(accessToken, message, r.fil, !!r.pieces?.length);
     return { lien: lienMail(env.threadId || r.fil || env.id) };
   },

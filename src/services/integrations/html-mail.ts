@@ -22,7 +22,7 @@ export type CorpsRiche = { blocs: BlocMail[]; signature: BlocMail[]; cite: BlocM
 /** Ce que l'app reçoit : le corps, et le texte que la voix lit (ni signature ni message cité). */
 export type MailRiche = CorpsRiche & { aLire: string };
 
-type Noeud = { nom: string; attrs: Record<string, string>; enfants: (Noeud | string)[] };
+export type Noeud = { nom: string; attrs: Record<string, string>; enfants: (Noeud | string)[] };
 
 const VIDES = new Set(['br', 'hr', 'img', 'meta', 'link', 'input', 'area', 'base', 'col', 'wbr']);
 const SANS_RENDU = new Set(['head', 'title', 'style', 'script', 'meta', 'link', 'xml', 'noscript', 'iframe', 'object', 'embed', 'svg', 'form', 'select', 'button', 'input', 'textarea', 'template']);

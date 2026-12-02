@@ -6,6 +6,8 @@
 
 import { randomBytes } from 'node:crypto';
 
+import { htmlSignatureNet, texteDeSignatureHtml } from './signature-html.js';
+
 export class ErreurSaisie extends Error {}
 
 /* ---------- Réponse à un mail ---------- */
@@ -18,6 +20,8 @@ export type Reponse = {
   pieces?: PieceAJoindre[];
   sujet: string;
   texte: string;
+  /** Le même message en HTML (avec une signature mise en forme) ; `texte` en est la version simple. */
+  html?: string;
   /** `Message-ID` du message d'origine : c'est lui qui raccroche la réponse au bon fil. */
   messageId?: string;
   /** `References` du message d'origine, à prolonger. */
@@ -44,24 +48,32 @@ export const adresseSeule = (v: string) => (v.match(/<([^>]+)>/)?.[1] ?? v).trim
 
 /* ---------- Signatures ---------- */
 
-export type SignatureMail = { id: string; nom: string; texte: string };
+/** `texte` : la signature en texte simple (toujours là) ; `html` : sa version mise en forme, déjà nettoyée. */
+export type SignatureMail = { id: string; nom: string; texte: string; html?: string };
 export const MAX_SIGNATURES = 10;
 
 /** Les signatures d'un compte, relues : une entrée abîmée est ignorée. */
 export function signaturesValides(v: unknown): SignatureMail[] {
   if (!Array.isArray(v)) return [];
   return v
-    .filter((s): s is SignatureMail => !!s && typeof s.id === 'string' && !!s.id && typeof s.nom === 'string' && typeof s.texte === 'string' && !!s.texte.trim())
-    .slice(0, MAX_SIGNATURES)
-    .map(({ id, nom, texte }) => ({ id, nom: nom.trim().slice(0, 60) || 'Signature', texte: texte.trim().slice(0, 2000) }));
+    .flatMap((s: Partial<SignatureMail> | null): SignatureMail[] => {
+      if (!s || typeof s.id !== 'string' || !s.id || typeof s.nom !== 'string') return [];
+      // Le HTML est relu à chaque fois : même une signature enregistrée autrement ne peut pas faire partir autre chose.
+      const html = typeof s.html === 'string' ? htmlSignatureNet(s.html) : '';
+      const texte = (typeof s.texte === 'string' && s.texte.trim() ? s.texte.trim() : html ? texteDeSignatureHtml(html) : '').slice(0, 2000);
+      return texte || html ? [{ id: s.id, nom: s.nom.trim().slice(0, 60) || 'Signature', texte, ...(html ? { html } : {}) }] : [];
+    })
+    .slice(0, MAX_SIGNATURES);
 }
 
 /** La signature à mettre : celle choisie ; `null` : aucune ; rien de précisé (ou une signature retirée entre-temps) : celle par défaut. */
-export function signatureChoisie(p: { signatures?: SignatureMail[]; signatureDefaut?: string | null }, choix?: string | null): string | undefined {
+export function trouverSignature(p: { signatures?: SignatureMail[]; signatureDefaut?: string | null }, choix?: string | null): SignatureMail | undefined {
   if (choix === null) return undefined;
   const l = p.signatures ?? [];
-  return (l.find((s) => s.id === choix) ?? l.find((s) => s.id === p.signatureDefaut))?.texte;
+  return l.find((s) => s.id === choix) ?? l.find((s) => s.id === p.signatureDefaut);
 }
+
+export const signatureChoisie = (p: { signatures?: SignatureMail[]; signatureDefaut?: string | null }, choix?: string | null): string | undefined => trouverSignature(p, choix)?.texte;
 
 const compare = (t: string) => t.replace(/\s+/g, ' ').trim().toLowerCase();
 
@@ -72,6 +84,23 @@ export function avecSignature(texte: string, signature?: string | null): string 
   const s = signature?.trim();
   if (!s || compare(t).endsWith(compare(s))) return t;
   return `${t}\n\n${s}`;
+}
+
+/**
+ * Le message en HTML quand la signature choisie en a un : le texte (retours à la ligne gardés) puis la signature mise en forme.
+ * Sans signature HTML, rien : le mail part en texte simple comme avant. Le texte seul (sans la signature déjà écrite à sa fin) va dans le HTML.
+ */
+export function corpsAvecSignatureHtml(texte: string, signature?: SignatureMail): string | undefined {
+  if (!signature?.html) return undefined;
+  const lignes = texte.trim().replace(/\s*\[\s*(?:ton|votre)\s+pr[ée]nom\s*\]$/i, '').split('\n');
+  let corps = lignes.join('\n').trim();
+  for (let k = 1; k <= Math.min(lignes.length, 30); k++) {
+    if (compare(lignes.slice(-k).join('\n')) === compare(signature.texte)) {
+      corps = lignes.slice(0, -k).join('\n').trim();
+      break;
+    }
+  }
+  return `${corps ? `${texteEnHtml(corps)}<br><br>` : ''}${signature.html}`;
 }
 
 /* ---------- Texte dans une réponse Outlook ---------- */
@@ -116,14 +145,20 @@ export function verifierPieces(pieces: PieceAJoindre[]): PieceAJoindre[] {
 }
 
 /** Les en-têtes du message, puis son texte et ses pièces jointes. Sans pièce jointe, le message reste un simple texte. */
-function assembler(entetes: string[], texte: string, pieces: PieceAJoindre[] = [], frontiere = `me-${randomBytes(12).toString('hex')}`): string {
+function assembler(entetes: string[], texte: string, pieces: PieceAJoindre[] = [], frontiere = `me-${randomBytes(12).toString('hex')}`, html?: string): string {
   const simple = ['Content-Type: text/plain; charset="UTF-8"', 'Content-Transfer-Encoding: 8bit'];
-  if (!pieces.length) return [...entetes, ...simple, '', texte].join('\r\n');
+  // Texte et HTML côte à côte : le logiciel du destinataire prend le HTML, ou le texte s'il ne sait pas l'afficher. Le HTML part en base64 (lignes courtes).
+  const alt = `${frontiere}-alt`;
+  const alternative = html
+    ? [`--${alt}`, ...simple, '', texte, `--${alt}`, 'Content-Type: text/html; charset="UTF-8"', 'Content-Transfer-Encoding: base64', '', (Buffer.from(`<html><body>${html}</body></html>`, 'utf8').toString('base64').match(/.{1,76}/g) ?? []).join('\r\n'), `--${alt}--`]
+    : null;
+  if (!pieces.length) return alternative ? [...entetes, `Content-Type: multipart/alternative; boundary="${alt}"`, '', ...alternative, ''].join('\r\n') : [...entetes, ...simple, '', texte].join('\r\n');
   const parties = verifierPieces(pieces).map((p) => {
     const nom = encodeURIComponent(p.nom).replace(/['()]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
     return [`--${frontiere}`, `Content-Type: ${p.type}`, 'Content-Transfer-Encoding: base64', `Content-Disposition: attachment; filename*=UTF-8''${nom}`, '', (p.octets.toString('base64').match(/.{1,76}/g) ?? []).join('\r\n')].join('\r\n');
   });
-  return [...entetes, `Content-Type: multipart/mixed; boundary="${frontiere}"`, '', `--${frontiere}`, ...simple, '', texte, ...parties, `--${frontiere}--`, ''].join('\r\n');
+  const premiere = alternative ? [`--${frontiere}`, `Content-Type: multipart/alternative; boundary="${alt}"`, '', ...alternative] : [`--${frontiere}`, ...simple, '', texte];
+  return [...entetes, `Content-Type: multipart/mixed; boundary="${frontiere}"`, '', ...premiere, ...parties, `--${frontiere}--`, ''].join('\r\n');
 }
 
 /** Une personne d'un mail. */
@@ -191,7 +226,7 @@ export function messageRfc822(r: Reponse): string {
     r.messageId ? `References: ${[r.references, r.messageId].filter(Boolean).join(' ')}` : '',
     'MIME-Version: 1.0',
   ].filter((l) => l !== '');
-  return assembler(entetes, r.texte.trim(), r.pieces);
+  return assembler(entetes, r.texte.trim(), r.pieces, undefined, r.html);
 }
 
 /* ---------- Nouveau mail ---------- */
@@ -209,21 +244,21 @@ export function adresses(v: string | undefined): string[] {
   return [...new Set(liste.map((x) => x.toLowerCase()))];
 }
 
-export type Nouveau = { a: string[]; cc?: string[]; sujet: string; texte: string; pieces?: PieceAJoindre[] };
+export type Nouveau = { a: string[]; cc?: string[]; sujet: string; texte: string; /** Le même message en HTML (avec une signature mise en forme). */ html?: string; pieces?: PieceAJoindre[] };
 
 /** Vérifie un nouveau mail avant l'envoi : au moins un destinataire, un texte, et un objet (« (sans objet) » sinon). */
-export function verifierNouveau(m: Nouveau): Required<Omit<Nouveau, 'pieces'>> & Pick<Nouveau, 'pieces'> {
+export function verifierNouveau(m: Nouveau): Required<Omit<Nouveau, 'pieces' | 'html'>> & Pick<Nouveau, 'pieces' | 'html'> {
   if (!m.a.length) throw new ErreurSaisie('Indique à qui envoyer ce mail.');
   if (m.a.length + (m.cc?.length ?? 0) > 50) throw new ErreurSaisie('Cinquante destinataires au plus.');
   if (!m.texte.trim()) throw new ErreurSaisie('Écris ton message avant de l’envoyer.');
-  return { a: m.a, cc: m.cc ?? [], sujet: m.sujet.trim() || '(sans objet)', texte: m.texte.trim(), ...(m.pieces?.length ? { pieces: verifierPieces(m.pieces) } : {}) };
+  return { a: m.a, cc: m.cc ?? [], sujet: m.sujet.trim() || '(sans objet)', texte: m.texte.trim(), ...(m.html ? { html: m.html } : {}), ...(m.pieces?.length ? { pieces: verifierPieces(m.pieces) } : {}) };
 }
 
 /** Un nouveau mail au format RFC 2822, prêt à être envoyé par Gmail. */
 export function messageNouveau(m: Nouveau): string {
   const v = verifierNouveau(m);
   const entetes = [`To: ${v.a.join(', ')}`, ...(v.cc.length ? [`Cc: ${v.cc.join(', ')}`] : []), `Subject: ${enteteEncode(v.sujet)}`, 'MIME-Version: 1.0'];
-  return assembler(entetes, v.texte, v.pieces);
+  return assembler(entetes, v.texte, v.pieces, undefined, v.html);
 }
 
 /** Gmail attend le message en base64 « URL safe ». */
